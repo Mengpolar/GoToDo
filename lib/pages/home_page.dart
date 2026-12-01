@@ -1,0 +1,447 @@
+import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../data/models.dart';
+import '../data/repository.dart';
+import '../state/light_controller.dart';
+import '../widgets/drum_carousel.dart';
+import '../widgets/glass_card.dart';
+import '../widgets/sort_stack.dart';
+import 'list_page.dart';
+import 'settings_page.dart';
+
+/// 首页：滚筒卡片 + 左右低调按钮 + 新建入口 + 排序/筛选
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
+  final LightController _light = LightController();
+  final DrumController _drum = DrumController();
+  final ValueNotifier<double> _dragFrac = ValueNotifier(0);
+
+  /// 当前筛选的分类，null = 全部
+  String? _filterCategoryId;
+
+  /// 滚筒当前焦点（全部列表中的序号）
+  int _focusIdx = 0;
+
+  /// 排序态
+  bool _sortMode = false;
+  late final AnimationController _modeT = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 600),
+  )..addStatusListener((s) {
+      if (s == AnimationStatus.dismissed) {
+        setState(() => _sortMode = false);
+      }
+    });
+
+  @override
+  void initState() {
+    super.initState();
+    _light.start();
+    repo.load();
+  }
+
+  @override
+  void dispose() {
+    _light.dispose();
+    _dragFrac.dispose();
+    _modeT.dispose();
+    super.dispose();
+  }
+
+  bool _isHidden(CheckList l) =>
+      _filterCategoryId != null && l.categoryId != _filterCategoryId;
+
+  List<CheckList> get _visible =>
+      repo.data.lists.where((l) => !_isHidden(l)).toList();
+
+  void _cycleFilter() {
+    final cats = repo.data.categories;
+    String? next;
+    if (_filterCategoryId == null) {
+      next = cats.isEmpty ? null : cats.first.id;
+    } else {
+      final i = cats.indexWhere((c) => c.id == _filterCategoryId);
+      next = (i >= 0 && i + 1 < cats.length) ? cats[i + 1].id : null;
+    }
+    setState(() => _filterCategoryId = next);
+    _autoScrollAfterFilter();
+  }
+
+  /// 焦点卡被筛掉 → 逐渐滚到最近的可见卡
+  void _autoScrollAfterFilter() {
+    final all = repo.data.lists;
+    if (all.isEmpty) return;
+    if (!_isHidden(all[_focusIdx.clamp(0, all.length - 1)])) return;
+    final nearest = _nearestVisible(_focusIdx);
+    if (nearest != null && nearest != _focusIdx) {
+      _drum.animateTo(nearest);
+    }
+  }
+
+  int? _nearestVisible(int from) {
+    final all = repo.data.lists;
+    final n = all.length;
+    for (int d = 0; d < n; d++) {
+      final a = ((from + d) % n + n) % n;
+      if (!_isHidden(all[a])) return a;
+      if (d == 0) continue;
+      final b = ((from - d) % n + n) % n;
+      if (!_isHidden(all[b])) return b;
+    }
+    return null;
+  }
+
+  String get _filterLabel => _filterCategoryId == null
+      ? '全部'
+      : (repo.categoryNameOf(_filterCategoryId) ?? '全部');
+
+  // ---------- 排序态 ----------
+
+  void _enterSort() {
+    if (_visible.length < 2) return;
+    HapticFeedback.mediumImpact();
+    setState(() => _sortMode = true);
+    _modeT.forward();
+  }
+
+  void _exitSort() {
+    _modeT.reverse();
+  }
+
+  void _onOrderChanged(int from, int to) {
+    final visible = _visible;
+    if (from >= visible.length || to >= visible.length) return;
+    final repoFrom = repo.data.lists.indexOf(visible[from]);
+    final repoTo = repo.data.lists.indexOf(visible[to]);
+    if (repoFrom < 0 || repoTo < 0) return;
+    repo.moveList(repoFrom, repoTo);
+  }
+
+  String get _filterOrEmptyHint {
+    if (repo.data.lists.isEmpty) return '';
+    return '该分类下暂无清单';
+  }
+
+  // ---------- 新建 ----------
+
+  Future<void> _showAddSheet() async {
+    final cats = repo.data.categories;
+    final nameCtrl = TextEditingController();
+    String? catId;
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: const Color(0xFF141419),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(
+              20, 20, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('新建清单',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 16),
+              TextField(
+                controller: nameCtrl,
+                autofocus: true,
+                maxLength: 20,
+                decoration: InputDecoration(
+                  hintText: '清单名称',
+                  filled: true,
+                  fillColor: Colors.white.withValues(alpha: 0.06),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+              if (cats.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final c in cats)
+                      ChoiceChip(
+                        label: Text(c.name),
+                        selected: catId == c.id,
+                        onSelected: (_) =>
+                            setSheet(() => catId = catId == c.id ? null : c.id),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('创建'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirmed == true) {
+      repo.addList(nameCtrl.text, categoryId: catId);
+    }
+  }
+
+  // ---------- 构建 ----------
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([repo, _modeT]),
+      builder: (context, _) {
+        if (!repo.loaded) {
+          return const Scaffold(
+            backgroundColor: Colors.black,
+            body: Center(
+              child: Text('载入中…', style: TextStyle(color: Colors.white38)),
+            ),
+          );
+        }
+        return _buildHome(context);
+      },
+    );
+  }
+
+  Widget _buildHome(BuildContext context) {
+    final all = repo.data.lists;
+    final inSort = _sortMode && _modeT.value > 0;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: inSort ? _buildSortStack() : _buildDrum(all),
+          ),
+          // 左：设置
+          Align(
+            alignment: const Alignment(-0.92, -0.16),
+            child: _sideButton(
+              side: -1,
+              icon: Icons.settings_outlined,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const SettingsPage()),
+              ),
+            ),
+          ),
+          // 右：筛选 / 长按排序
+          Align(
+            alignment: const Alignment(0.92, -0.16),
+            child: _sideButton(
+              side: 1,
+              icon: Icons.filter_list,
+              label: _filterLabel,
+              onTap: () {
+                if (_sortMode) {
+                  _exitSort();
+                } else {
+                  _cycleFilter();
+                }
+              },
+              onLongPress: _sortMode ? null : _enterSort,
+            ),
+          ),
+          if (all.isEmpty) _emptyState(),
+          if (all.isNotEmpty && _visible.isEmpty)
+            Center(
+              child: Text(
+                _filterOrEmptyHint,
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.35),
+                  fontSize: 14,
+                ),
+              ),
+            ),
+          if (all.isNotEmpty && _visible.isNotEmpty && !_sortMode) _floatAdd(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDrum(List<CheckList> all) {
+    return DrumCarousel(
+      count: all.length,
+      light: _light,
+      controller: _drum,
+      dragFraction: _dragFrac,
+      onFocusChanged: (i) => _focusIdx = i,
+      onCardActivated: (i) {
+        final l = all[i];
+        if (_isHidden(l)) return; // 被筛掉的空位不可点
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => ListPage(listId: l.id)),
+        );
+      },
+      itemBuilder: (context, i, focused) {
+        final l = all[i];
+        final hidden = _isHidden(l);
+        // 被筛掉的卡片逐渐淡出，恢复的逐渐淡入
+        Widget card = GlassCard(
+          list: l,
+          light: _light,
+          categoryName: repo.categoryNameOf(l.categoryId),
+        );
+        return AnimatedOpacity(
+          opacity: hidden ? 0 : 1,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+          child: IgnorePointer(ignoring: hidden, child: card),
+        );
+      },
+    );
+  }
+
+  Widget _buildSortStack() {
+    return SortStackOverlay(
+      lists: _visible,
+      focusIndex: _focusIdx.clamp(0, math.max(0, _visible.length - 1)),
+      controller: _modeT,
+      onOrderChanged: _onOrderChanged,
+      onBackgroundTap: _exitSort,
+      itemBuilder: (context, i, focused) {
+        final l = _visible[i];
+        return GlassCard(
+          list: l,
+          light: _light,
+          categoryName: repo.categoryNameOf(l.categoryId),
+        );
+      },
+    );
+  }
+
+  /// 拖动滚动时按钮向对应侧移动并虚化，停止后逐渐恢复
+  Widget _sideButton({
+    required int side,
+    required IconData icon,
+    required VoidCallback onTap,
+    VoidCallback? onLongPress,
+    String? label,
+  }) {
+    return ValueListenableBuilder<double>(
+      valueListenable: _dragFrac,
+      builder: (context, f, _) {
+        final m = f.abs().clamp(0.0, 0.9);
+        final dx = side * m * 46;
+        final opacity = (1.0 - m * 1.05).clamp(0.0, 1.0) * 0.9;
+        final sigma = m * 4.0;
+        Widget btn = GestureDetector(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white.withValues(alpha: 0.06),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon,
+                    size: 20, color: Colors.white.withValues(alpha: 0.55)),
+                if (label != null)
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.40),
+                      fontSize: 9,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+        Widget shifted = Transform.translate(
+          offset: Offset(dx, 0),
+          child: Opacity(opacity: opacity, child: btn),
+        );
+        return sigma > 0.2
+            ? ImageFiltered(
+                imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                child: shifted,
+              )
+            : shifted;
+      },
+    );
+  }
+
+  Widget _emptyState() {
+    return Center(
+      child: GestureDetector(
+        onTap: _showAddSheet,
+        child: Container(
+          width: 230,
+          height: 130,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.22),
+              width: 1.2,
+            ),
+            color: Colors.white.withValues(alpha: 0.03),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.add,
+                  size: 30, color: Colors.white.withValues(alpha: 0.6)),
+              const SizedBox(height: 6),
+              Text(
+                '新建清单',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.6),
+                  fontSize: 14,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _floatAdd() {
+    return Positioned(
+      right: 24,
+      bottom: 34,
+      child: GestureDetector(
+        onTap: _showAddSheet,
+        child: Container(
+          width: 56,
+          height: 56,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: Colors.white.withValues(alpha: 0.08),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+          ),
+          child: Icon(Icons.add,
+              size: 26, color: Colors.white.withValues(alpha: 0.75)),
+        ),
+      ),
+    );
+  }
+}
