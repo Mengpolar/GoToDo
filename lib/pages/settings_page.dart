@@ -4,6 +4,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../backup/backup_service.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
+import '../update/update_service.dart';
 
 /// 设置页：备份管理 / 分类管理 / 关于
 class SettingsPage extends StatefulWidget {
@@ -13,12 +14,84 @@ class SettingsPage extends StatefulWidget {
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
+enum _UpdatePhase { idle, checking, available, downloading }
+
 class _SettingsPageState extends State<SettingsPage> {
   bool _exporting = false;
   bool _restoring = false;
 
   /// 当前版本号（从 packageInfo 读取，避免随提交过期）
   String _versionLabel = '';
+
+  // ---------- 应用更新 ----------
+
+  _UpdatePhase _updatePhase = _UpdatePhase.idle;
+  String? _newVersion;
+  String? _apkUrl;
+  double _progress = 0;
+
+  String get _updateLabel {
+    switch (_updatePhase) {
+      case _UpdatePhase.checking:
+        return '检查中…';
+      case _UpdatePhase.available:
+        return '下载 v$_newVersion';
+      case _UpdatePhase.downloading:
+        return '${(_progress * 100).toStringAsFixed(0)}%';
+      case _UpdatePhase.idle:
+        return '检查更新';
+    }
+  }
+
+  /// 检查 GitHub Releases 上的新版本
+  Future<void> _checkUpdate() async {
+    if (_updatePhase == _UpdatePhase.checking ||
+        _updatePhase == _UpdatePhase.downloading) {
+      return;
+    }
+    setState(() => _updatePhase = _UpdatePhase.checking);
+    final cur = _versionLabel.isNotEmpty
+        ? _versionLabel.substring(1)
+        : await UpdateService.currentVersion();
+    final info = await UpdateService.checkForUpdate(
+        cur.isEmpty ? '0.0.0' : cur);
+    if (!mounted) return;
+    if (info == null) {
+      setState(() => _updatePhase = _UpdatePhase.idle);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('已是最新版本'),
+        backgroundColor: Color(0xFF1E3A2F),
+      ));
+    } else {
+      setState(() {
+        _newVersion = info.version;
+        _apkUrl = info.apkUrl;
+        _updatePhase = _UpdatePhase.available;
+      });
+    }
+  }
+
+  /// 下载新版本 APK 并拉起系统安装器
+  Future<void> _downloadUpdate() async {
+    final url = _apkUrl;
+    if (url == null) return;
+    setState(() {
+      _updatePhase = _UpdatePhase.downloading;
+      _progress = 0;
+    });
+    final ok = await UpdateService.downloadAndInstall(url, (p) {
+      if (p >= 0 && mounted) setState(() => _progress = p);
+    });
+    if (!mounted) return;
+    if (!ok) {
+      setState(() => _updatePhase = _UpdatePhase.available);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('下载失败，请重试'),
+        backgroundColor: Color(0xFF3A1E1E),
+      ));
+    }
+    // 成功时系统安装器已弹出，界面保持在下载完成态即可
+  }
 
   @override
   void initState() {
@@ -312,8 +385,27 @@ class _SettingsPageState extends State<SettingsPage> {
                               fontWeight: FontWeight.w600,
                             ),
                           ),
+                          const Spacer(),
+                          TextButton(
+                            onPressed: (_updatePhase == _UpdatePhase.checking ||
+                                    _updatePhase == _UpdatePhase.downloading)
+                                ? null
+                                : (_updatePhase == _UpdatePhase.available
+                                    ? _downloadUpdate
+                                    : _checkUpdate),
+                            child: Text(_updateLabel),
+                          ),
                         ],
                       ),
+                      if (_updatePhase == _UpdatePhase.downloading)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: LinearProgressIndicator(
+                            value: _progress > 0 ? _progress : null,
+                            minHeight: 3,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
                       const SizedBox(height: 6),
                       Text(
                         '数据仅保存在本地与你的备份目录\ngithub.com/Mengpolar/GoToDo',

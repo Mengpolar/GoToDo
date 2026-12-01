@@ -19,7 +19,7 @@
 flutter build apk --release
 ```
 
-环境要求：Flutter 3.50+（stable）、Android SDK 36、JDK 17、minSdk 29（Android 10+）。
+环境要求：Flutter 3.50+（stable）、Android SDK 36、JDK 21（AGP 9 的 release lint 需要，JDK 17 会报 `NoSuchMethodError: List.removeLast()`）、minSdk 29（Android 10+）。
 
 ## 数据与隐私
 
@@ -28,4 +28,4 @@ flutter build apk --release
 
 ## 版本
 
-当前版本 v0.0.2。版本号随每次提交递增，发版通过 GitHub Releases 发布 APK。
+当前版本 v0.0.3。版本号随每次提交递增，发版通过 GitHub Releases 发布 APK。
