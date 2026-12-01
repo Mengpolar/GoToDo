@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider 路径声明：APK 更新包放在 cache/apk/ 下 -->
+<paths>
+    <cache-path
+        name="apk"
+        path="apk/" />
+</paths>

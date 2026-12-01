@@ -28,4 +28,4 @@ flutter build apk --release
 
 ## 版本
 
-当前版本 v0.0.1。版本号随每次提交递增，发版通过 GitHub Releases 发布 APK。
+当前版本 v0.0.2。版本号随每次提交递增，发版通过 GitHub Releases 发布 APK。

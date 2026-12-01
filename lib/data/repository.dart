@@ -36,16 +36,20 @@ class GoToDoRepository extends ChangeNotifier {
   Future<File> _dataFile() async {
     final f = _file;
     if (f != null) return f;
-    final dir = await getApplicationDocumentsDirectory();
+    // 超时保护：文件系统异常时降级为内存模式，不阻塞启动
+    final dir = await getApplicationDocumentsDirectory()
+        .timeout(const Duration(seconds: 3));
     return _file = File('${dir.path}${Platform.pathSeparator}gotodo_data.json');
   }
 
   Future<void> load() async {
     try {
       final f = await _dataFile();
-      if (await f.exists()) {
-        _data = GoToDoData.fromJson(
-            jsonDecode(await f.readAsString()) as Map<String, dynamic>);
+      // 文件 I/O 同样带超时：测试环境(FakeAsync)或文件系统卡死时降级为空数据
+      if (await f.exists().timeout(const Duration(seconds: 3))) {
+        final json =
+            await f.readAsString().timeout(const Duration(seconds: 3));
+        _data = GoToDoData.fromJson(jsonDecode(json) as Map<String, dynamic>);
       }
     } catch (e) {
       // 数据文件损坏时降级为空数据，避免崩溃；备份恢复可找回内容
@@ -64,9 +68,22 @@ class GoToDoRepository extends ChangeNotifier {
     await tmp.rename(f.path);
   }
 
+  /// 本地数据文件是否存在（判断是否全新安装）
+  Future<bool> hasLocalFile() async {
+    try {
+      final f = await _dataFile();
+      // 必须 await：未 await 的 Future 异常不会被本 try 捕获
+      return await f.exists().timeout(const Duration(seconds: 3));
+    } catch (_) {
+      // 无法访问文件系统时按"非全新"处理，走常规载入流程
+      return true;
+    }
+  }
+
   /// 供恢复备份使用：整体替换数据
   Future<void> replaceAll(GoToDoData d) async {
     _data = d;
+    _loaded = true;
     await _save();
     notifyListeners();
   }

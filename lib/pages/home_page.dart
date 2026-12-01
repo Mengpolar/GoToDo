@@ -4,6 +4,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../backup/backup_service.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
 import '../state/light_controller.dart';
@@ -47,7 +48,49 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   void initState() {
     super.initState();
     _light.start();
-    repo.load();
+    _bootstrap();
+  }
+
+  /// 启动流程：全新安装时检测 Download/GoToDo 备份并询问恢复；
+  /// 之后执行每天首次打开的自动备份。
+  Future<void> _bootstrap() async {
+    final fresh = !(await repo.hasLocalFile());
+    if (fresh) {
+      final bytes = await BackupService.readBackup();
+      if (bytes != null && mounted) {
+        final restore = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (dctx) => AlertDialog(
+            backgroundColor: const Color(0xFF1A1A20),
+            title: const Text('检测到备份数据'),
+            content: Text(
+              '在 Download/GoToDo/ 中发现上次的备份，是否恢复？',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.7)),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dctx, false),
+                child: const Text('暂不恢复'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(dctx, true),
+                child: const Text('恢复'),
+              ),
+            ],
+          ),
+        );
+        if (restore == true && mounted) {
+          await BackupService.restoreFromBytes(bytes, repo);
+        }
+      }
+    }
+    if (repo.loaded) {
+      if (mounted) await BackupService.maybeDailyBackup(repo);
+    } else {
+      await repo.load();
+      if (mounted) await BackupService.maybeDailyBackup(repo);
+    }
   }
 
   @override
@@ -288,9 +331,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       onCardActivated: (i) {
         final l = all[i];
         if (_isHidden(l)) return; // 被筛掉的空位不可点
-        Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => ListPage(listId: l.id)),
-        );
+        Navigator.of(context).push(ListEnterRoute(listId: l.id));
       },
       itemBuilder: (context, i, focused) {
         final l = all[i];
