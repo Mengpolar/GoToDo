@@ -156,13 +156,26 @@ class _LiquidGlassPainter extends CustomPainter {
       size.width * (0.5 + lx * 0.32),
       size.height * (0.5 + ly * 0.32) - size.height * 0.14,
     );
-    _radial(canvas, size, c1, size.width * 0.72, 0.13);
+    _radial(canvas, size, c1, size.width * 0.85, 0.17);
     // 对角弱高光，增强"液态"层次
     final c2 = Offset(
       size.width - c1.dx,
       size.height - c1.dy + size.height * 0.1,
     );
-    _radial(canvas, size, c2, size.width * 0.5, 0.05);
+    _radial(canvas, size, c2, size.width * 0.5, 0.06);
+    // 整面光照：受光面整片提亮、背光面整片压暗（覆盖全卡面，立体感）
+    final face = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment(lx * 0.7, ly * 0.7),
+        end: Alignment(-lx * 0.7, -ly * 0.7),
+        colors: [
+          Colors.white.withValues(alpha: 0.16),
+          Colors.white.withValues(alpha: 0.02),
+          Colors.black.withValues(alpha: 0.20),
+        ],
+        stops: const [0.0, 0.55, 1.0],
+      ).createShader(Offset.zero & size);
+    canvas.drawRect(Offset.zero & size, face);
     // 顶部固定反光
     final top = Paint()
       ..shader = LinearGradient(

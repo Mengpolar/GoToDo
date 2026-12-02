@@ -65,7 +65,7 @@ class DrumCarousel extends StatefulWidget {
 
 class _DrumCarouselState extends State<DrumCarousel>
     with SingleTickerProviderStateMixin {
-  static const _threshold = 0.38; // 弹膛阈值（档位比例）
+  static const _coastVel = 2.2; // 进入惯性滑行的速度下限（档/s）
   static final SpringDescription _springDesc = SpringDescription(
     mass: 1,
     stiffness: 300,
@@ -82,6 +82,7 @@ class _DrumCarouselState extends State<DrumCarousel>
   double _lastPos = 0;
   int _lastFocus = 0;
   double _dyTotal = 0;
+  bool _coasting = false; // 当前为惯性滑行（触摸可打断）
 
   @override
   void initState() {
@@ -90,12 +91,18 @@ class _DrumCarouselState extends State<DrumCarousel>
     _anim.addListener(_onAnimTick);
     _anim.addStatusListener((s) {
       if (s == AnimationStatus.completed) {
-        // 动画结束：对齐最近档位
-        setState(() {
-          _pos = _pos.roundToDouble();
-          _notifyDrag();
-          _emitFocusIfChanged();
-        });
+        if (_coasting) {
+          // 惯性衰减到吸附阈值：平滑弹簧到最近档位
+          _coasting = false;
+          _springTo(_pos.roundToDouble());
+        } else {
+          // 弹簧结束：对齐最近档位
+          setState(() {
+            _pos = _pos.roundToDouble();
+            _notifyDrag();
+            _emitFocusIfChanged();
+          });
+        }
       }
     });
   }
@@ -136,6 +143,8 @@ class _DrumCarouselState extends State<DrumCarousel>
       _pos = _anim.value;
       _notifyDrag();
     });
+    // 滑行经过每张卡时同步焦点，供排序快照/筛选联动使用
+    _emitFocusIfChanged();
   }
 
   void _notifyDrag() {
@@ -155,6 +164,8 @@ class _DrumCarouselState extends State<DrumCarousel>
   // ---------- 手势 ----------
 
   void _onPanStart(DragStartDetails d) {
+    // 打断惯性滑行/弹簧，位置保持在当前点，随后跟随手指
+    _coasting = false;
     _anim.stop();
     _dyTotal = 0;
     _lastMoveTime = null;
@@ -193,21 +204,21 @@ class _DrumCarouselState extends State<DrumCarousel>
       _springTo(0); // 回到唯一的卡片
       return;
     }
-    final nearest = _pos.roundToDouble();
-    final frac = _pos - nearest;
-    final flickVel = -d.velocity.pixelsPerSecond.dy / _pitch; // 上滑为正
-    int dir = 0;
-    if (frac.abs() >= _threshold) {
-      dir = frac.sign.toInt();
-    } else if (frac.abs() >= 0.10 &&
-        frac.sign == flickVel.sign &&
-        flickVel.abs() > 1.2) {
-      dir = frac.sign.toInt();
-    } else if (frac.abs() < _threshold && flickVel.abs() > 2.4) {
-      // 快速甩动：即使位移小也换一档
-      dir = flickVel.sign.toInt();
+    // 甩动速度（档/s，上滑为正）：瞬时速度为主，EMA 兜底
+    final flick = -d.velocity.pixelsPerSecond.dy / _pitch;
+    final v = flick.abs() >= 0.8 ? flick : _velEstimate;
+    final anchor = _pos.roundToDouble();
+    final frac = _pos - anchor;
+    if (v.abs() >= _coastVel) {
+      // 快速甩动：惯性滑行数档后减速吸附（触摸可打断）
+      _coast(v);
+    } else if (v.abs() >= 1.0 && frac.sign == v.sign && frac.abs() >= 0.10) {
+      // 轻甩：同向小位移 + 足够速度 → 前进一档
+      _springTo(anchor + v.sign, velocity: v);
+    } else {
+      // 就近吸附：未达档位回弹到最近的卡片
+      _springTo(anchor, velocity: v);
     }
-    _springTo(nearest + dir, velocity: _velEstimate);
   }
 
   void _onTapUp(TapUpDetails d) {
@@ -238,6 +249,13 @@ class _DrumCarouselState extends State<DrumCarousel>
   }
 
   // ---------- 动画 ----------
+
+  /// 惯性滑行：速度指数衰减，低于吸附速度后弹簧就近对齐
+  void _coast(double v) {
+    _coasting = true;
+    _anim.stop();
+    _anim.animateWith(_CoastSimulation(_pos, v.clamp(-24.0, 24.0)));
+  }
 
   void _springTo(double target, {double velocity = 0}) {
     final n = widget.count;
@@ -302,11 +320,13 @@ class _DrumCarouselState extends State<DrumCarousel>
     final sigma = math.max(0.0, t - 0.45) * 9.0;
     final isFocused = t < 0.35;
 
-    final matrix = Matrix4.identity()
-      ..setEntry(3, 2, 0.003) // 透视
-      ..translateByDouble(0.0, s.p * _pitch, 0.0, 1.0)
-      ..rotateX(s.p * 0.28)
-      ..scaleByDouble(scale, scale, scale, 1.0);
+    Matrix4 baseMatrix() {
+      return Matrix4.identity()
+        ..setEntry(3, 2, 0.003) // 透视
+        ..translateByDouble(0.0, s.p * _pitch, 0.0, 1.0)
+        ..rotateX(s.p * 0.28)
+        ..scaleByDouble(scale, scale, scale, 1.0);
+    }
 
     Widget card = widget.itemBuilder(context, s.idx, isFocused);
 
@@ -317,23 +337,37 @@ class _DrumCarouselState extends State<DrumCarousel>
       );
     }
 
+    Widget content = Transform(
+      transform: baseMatrix(),
+      alignment: Alignment.center,
+      child: SizedBox(width: _cardW, height: _cardH, child: card),
+    );
+
+    // 聚焦卡随陀螺仪方向轻微倾斜（约 ±5°），配合整面光照增强立体感
+    final l = widget.light;
+    if (isFocused && l != null) {
+      content = AnimatedBuilder(
+        animation: l,
+        builder: (context, _) {
+          final lt = l.light;
+          final m = baseMatrix()
+            ..rotateY(lt.dx.clamp(-1.0, 1.0) * 0.09)
+            ..rotateX(-lt.dy.clamp(-1.0, 1.0) * 0.09);
+          return Transform(
+            transform: m,
+            alignment: Alignment.center,
+            child: SizedBox(width: _cardW, height: _cardH, child: card),
+          );
+        },
+      );
+    }
+
     return Positioned(
       left: (w - _cardW) / 2,
       top: _centerY - _cardH / 2,
       width: _cardW,
       height: _cardH,
-      child: Opacity(
-        opacity: opacity,
-        child: Transform(
-          transform: matrix,
-          alignment: Alignment.center,
-          child: SizedBox(
-            width: _cardW,
-            height: _cardH,
-            child: card,
-          ),
-        ),
-      ),
+      child: Opacity(opacity: opacity, child: content),
     );
   }
 }
@@ -342,4 +376,26 @@ class _Slot {
   const _Slot(this.idx, this.p);
   final int idx;
   final double p;
+}
+
+/// 惯性滑行模拟：v(t) = v0·e^(-kt)，x(t) = x0 + v0/k·(1-e^(-kt))；
+/// 速度低于吸附阈值即结束，由弹簧接管对齐。
+class _CoastSimulation extends Simulation {
+  _CoastSimulation(this.x0, this.v0);
+
+  final double x0;
+  final double v0;
+
+  /// 摩擦系数（越大停得越快）
+  final double k = 3.0;
+  static const _snapVel = 1.6;
+
+  @override
+  double x(double t) => x0 + v0 / k * (1 - math.exp(-k * t));
+
+  @override
+  double dx(double t) => v0 * math.exp(-k * t);
+
+  @override
+  bool isDone(double t) => dx(t).abs() < _snapVel;
 }

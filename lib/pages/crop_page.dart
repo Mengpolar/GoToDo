@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
@@ -7,12 +8,17 @@ import 'package:path_provider/path_provider.dart';
 import '../data/repository.dart';
 
 /// 图片裁剪页：
-/// - 拖动框内移动裁剪区域，拖四角手柄调整大小
+/// - 裁剪框锁定卡面比例（1.5625，与首页卡片一致），框内即最终展示内容
+/// - 拖动框内移动裁剪区域，拖四角手柄等比调整大小
+/// - 框外覆盖半透明黑色幕布，直观展示选中区域
 /// - 确认后裁剪并保存 PNG 到应用目录，返回文件路径（pop 参数）
 class CropPage extends StatefulWidget {
-  const CropPage({super.key, required this.imagePath});
+  const CropPage({super.key, required this.imagePath, this.aspectRatio = 1.5625});
 
   final String imagePath;
+
+  /// 裁剪框宽高比（宽/高），默认为首页卡片比例
+  final double aspectRatio;
 
   @override
   State<CropPage> createState() => _CropPageState();
@@ -67,12 +73,15 @@ class _CropPageState extends State<CropPage> {
     );
     if (!_initialized) {
       _initialized = true;
-      // 初始裁剪框：图片区域的 82% 居中
-      _rect = Rect.fromCenter(
-        center: _imgRect.center,
-        width: _imgRect.width * 0.82,
-        height: _imgRect.height * 0.82,
-      );
+      // 初始裁剪框：卡面比例、82% 宽度、居中
+      final r = widget.aspectRatio;
+      double fw = _imgRect.width * 0.82;
+      double fh = fw / r;
+      if (fh > _imgRect.height * 0.92) {
+        fh = _imgRect.height * 0.92;
+        fw = fh * r;
+      }
+      _rect = Rect.fromCenter(center: _imgRect.center, width: fw, height: fh);
     }
   }
 
@@ -122,24 +131,40 @@ class _CropPageState extends State<CropPage> {
     _rect = Rect.fromLTWH(l, t, _rect.width, _rect.height);
   }
 
+  /// 等比调整：宽度由主导轴拖动增量决定，高度按卡面比例锁定，锚定对角
   void _resize(Offset delta) {
-    var l = _rect.left, t = _rect.top, r = _rect.right, b = _rect.bottom;
-    const minS = 60.0;
+    const minW = 90.0;
+    final r = widget.aspectRatio;
+    final imgL = _imgRect.left, imgT = _imgRect.top;
+    final imgR = _imgRect.right, imgB = _imgRect.bottom;
+
+    // 横向拖动直接改宽；纵向拖动按比例换算成宽（拖得多的轴说了算）
+    double intended(double dxPart, double dyPart) =>
+        delta.dx.abs() >= (delta.dy * r).abs() ? dxPart : dyPart;
+
+    double w;
     switch (_handleIdx!) {
-      case 0:
-        l = (l + delta.dx).clamp(_imgRect.left, r - minS);
-        t = (t + delta.dy).clamp(_imgRect.top, b - minS);
-      case 1:
-        r = (r + delta.dx).clamp(l + minS, _imgRect.right);
-        t = (t + delta.dy).clamp(_imgRect.top, b - minS);
-      case 2:
-        l = (l + delta.dx).clamp(_imgRect.left, r - minS);
-        b = (b + delta.dy).clamp(t + minS, _imgRect.bottom);
-      case 3:
-        r = (r + delta.dx).clamp(l + minS, _imgRect.right);
-        b = (b + delta.dy).clamp(t + minS, _imgRect.bottom);
+      case 0: // 左上，锚点右下
+        w = intended(_rect.width - delta.dx, _rect.width - delta.dy * r)
+            .clamp(minW, math.min(_rect.right - imgL, (_rect.bottom - imgT) * r));
+        _rect = Rect.fromLTRB(
+            _rect.right - w, _rect.bottom - w / r, _rect.right, _rect.bottom);
+      case 1: // 右上，锚点左下
+        w = intended(_rect.width + delta.dx, _rect.width - delta.dy * r)
+            .clamp(minW, math.min(imgR - _rect.left, (_rect.bottom - imgT) * r));
+        _rect = Rect.fromLTRB(
+            _rect.left, _rect.bottom - w / r, _rect.left + w, _rect.bottom);
+      case 2: // 左下，锚点右上
+        w = intended(_rect.width - delta.dx, _rect.width + delta.dy * r)
+            .clamp(minW, math.min(_rect.right - imgL, (imgB - _rect.top) * r));
+        _rect = Rect.fromLTRB(
+            _rect.right - w, _rect.top, _rect.right, _rect.top + w / r);
+      default: // 右下，锚点左上
+        w = intended(_rect.width + delta.dx, _rect.width + delta.dy * r)
+            .clamp(minW, math.min(imgR - _rect.left, (imgB - _rect.top) * r));
+        _rect = Rect.fromLTRB(
+            _rect.left, _rect.top, _rect.left + w, _rect.top + w / r);
     }
-    _rect = Rect.fromLTRB(l, t, r, b);
   }
 
   // ---------- 裁剪保存 ----------
@@ -254,7 +279,7 @@ class _CropPageState extends State<CropPage> {
             Padding(
               padding: const EdgeInsets.only(bottom: 14),
               child: Text(
-                '拖动框移动位置 · 拖四角调整大小',
+                '拖动框移动位置 · 拖四角等比调整大小',
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: 0.4),
                   fontSize: 12,
@@ -285,12 +310,12 @@ class _CropPainter extends CustomPainter {
       imgRect,
       Paint(),
     );
-    // 框外压暗
+    // 框外压暗：半透明黑幕布，直观框出选中区域
     final dark = Path()
       ..fillType = PathFillType.evenOdd
       ..addRect(Offset.zero & size)
       ..addRect(rect);
-    canvas.drawPath(dark, Paint()..color = Colors.black.withValues(alpha: 0.62));
+    canvas.drawPath(dark, Paint()..color = Colors.black.withValues(alpha: 0.68));
     // 三分线
     final grid = Paint()
       ..color = Colors.white.withValues(alpha: 0.18)

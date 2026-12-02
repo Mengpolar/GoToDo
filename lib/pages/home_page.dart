@@ -276,34 +276,6 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
           Positioned.fill(
             child: inSort ? _buildSortStack() : _buildDrum(all),
           ),
-          // 左：设置
-          Align(
-            alignment: const Alignment(-0.92, -0.16),
-            child: _sideButton(
-              side: -1,
-              icon: Icons.settings_outlined,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const SettingsPage()),
-              ),
-            ),
-          ),
-          // 右：筛选 / 长按排序
-          Align(
-            alignment: const Alignment(0.92, -0.16),
-            child: _sideButton(
-              side: 1,
-              icon: Icons.filter_list,
-              label: _filterLabel,
-              onTap: () {
-                if (_sortMode) {
-                  _exitSort();
-                } else {
-                  _cycleFilter();
-                }
-              },
-              onLongPress: _sortMode ? null : _enterSort,
-            ),
-          ),
           if (all.isEmpty) _emptyState(),
           if (all.isNotEmpty && _visible.isEmpty)
             Center(
@@ -315,7 +287,8 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                 ),
               ),
             ),
-          if (all.isNotEmpty && _visible.isNotEmpty && !_sortMode) _floatAdd(),
+          // 底部操作排（最上层，排序态也可点）
+          _actionBar(),
         ],
       ),
     );
@@ -370,64 +343,126 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     );
   }
 
-  /// 拖动滚动时按钮向对应侧移动并虚化，停止后逐渐恢复
-  Widget _sideButton({
-    required int side,
-    required IconData icon,
-    required VoidCallback onTap,
-    VoidCallback? onLongPress,
-    String? label,
-  }) {
-    return ValueListenableBuilder<double>(
-      valueListenable: _dragFrac,
-      builder: (context, f, _) {
-        final m = f.abs().clamp(0.0, 0.9);
-        final dx = side * m * 46;
-        final opacity = (1.0 - m * 1.05).clamp(0.0, 1.0) * 0.9;
-        final sigma = m * 4.0;
-        Widget btn = GestureDetector(
-          onTap: onTap,
-          onLongPress: onLongPress,
-          child: Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: Colors.white.withValues(alpha: 0.06),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon,
-                    size: 20, color: Colors.white.withValues(alpha: 0.55)),
-                if (label != null)
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.40),
-                      fontSize: 9,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        );
-        Widget shifted = Transform.translate(
-          offset: Offset(dx, 0),
-          child: Opacity(opacity: opacity, child: btn),
-        );
-        return sigma > 0.2
-            ? ImageFiltered(
-                imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                child: shifted,
-              )
-            : shifted;
-      },
+  /// 底部操作排：设置 / 排序 / 筛选 / 添加，一排放右侧。
+  /// 拖动滚筒时整排下移并虚化，停止后恢复。
+  Widget _actionBar() {
+    return Positioned(
+      right: 20,
+      bottom: 28,
+      child: ValueListenableBuilder<double>(
+        valueListenable: _dragFrac,
+        builder: (context, f, _) {
+          final m = f.abs().clamp(0.0, 0.9);
+          final opacity = (1.0 - m * 1.05).clamp(0.0, 1.0) * 0.9;
+          final sigma = m * 4.0;
+          Widget row = Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              _circleButton(
+                icon: Icons.settings_outlined,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const SettingsPage()),
+                ),
+              ),
+              const SizedBox(width: 12),
+              _circleButton(
+                icon: Icons.swap_vert,
+                onTap: _sortMode ? _exitSort : _enterSort,
+                active: _sortMode,
+              ),
+              const SizedBox(width: 12),
+              _circleButton(
+                icon: Icons.filter_list,
+                label: _filterLabel,
+                onTap: _sortMode ? null : _cycleFilter,
+                dimmed: _sortMode,
+              ),
+              const SizedBox(width: 14),
+              _addButton(dimmed: _sortMode),
+            ],
+          );
+          Widget shifted = Transform.translate(
+            offset: Offset(0, m * 34),
+            child: Opacity(opacity: opacity, child: row),
+          );
+          return sigma > 0.2
+              ? ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                  child: shifted,
+                )
+              : shifted;
+        },
+      ),
     );
+  }
+
+  Widget _circleButton({
+    required IconData icon,
+    required VoidCallback? onTap,
+    String? label,
+    bool active = false,
+    bool dimmed = false,
+  }) {
+    Widget btn = GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 52,
+        height: 52,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: active
+              ? Colors.white.withValues(alpha: 0.18)
+              : Colors.white.withValues(alpha: 0.06),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: active ? 0.32 : 0.10),
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon,
+                size: 20, color: Colors.white.withValues(alpha: 0.60)),
+            if (label != null)
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.40),
+                  fontSize: 9,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (dimmed) {
+      btn = IgnorePointer(child: Opacity(opacity: 0.35, child: btn));
+    }
+    return btn;
+  }
+
+  Widget _addButton({bool dimmed = false}) {
+    Widget btn = GestureDetector(
+      onTap: _showAddSheet,
+      child: Container(
+        width: 56,
+        height: 56,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: Colors.white.withValues(alpha: 0.08),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+        ),
+        child: Icon(Icons.add,
+            size: 26, color: Colors.white.withValues(alpha: 0.75)),
+      ),
+    );
+    if (dimmed) {
+      btn = IgnorePointer(child: Opacity(opacity: 0.35, child: btn));
+    }
+    return btn;
   }
 
   Widget _emptyState() {
@@ -460,27 +495,6 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _floatAdd() {
-    return Positioned(
-      right: 24,
-      bottom: 34,
-      child: GestureDetector(
-        onTap: _showAddSheet,
-        child: Container(
-          width: 56,
-          height: 56,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: Colors.white.withValues(alpha: 0.08),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-          ),
-          child: Icon(Icons.add,
-              size: 26, color: Colors.white.withValues(alpha: 0.75)),
         ),
       ),
     );
