@@ -84,6 +84,26 @@ void main() {
     debugPrint('DIAG slow drag 2->? center=$centerCard');
     expect(centerCard, 'card2', reason: '两档慢速拖动后应聚焦 card2（第三张）');
   });
+
+  testWidgets('滚过一整圈后可继续滚动（无限循环）', (tester) async {
+    await pumpDrum(tester);
+    // 连续 4 次单档拖动：0 → 1 → 2 → 3(≡0，已绕一圈) → 4(≡1)
+    // 修复前：pos 被 spring 钳制在 ≤ n-1+1，第 4 次拖动永远回弹到 card0
+    for (int i = 1; i <= 4; i++) {
+      await slowDrag(tester, 400, 240);
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      final centerCard = _centerCardName(tester);
+      debugPrint('DIAG loop drag#$i center=$centerCard');
+      if (i == 3) {
+        expect(centerCard, 'card0',
+            reason: '第 3 次拖动应已绕回第 1 张（循环）');
+      }
+      if (i == 4) {
+        expect(centerCard, 'card1',
+            reason: '绕一圈后必须还能继续滚到下一张（无限循环）');
+      }
+    }
+  });
 }
 
 /// 找出最接近屏幕垂直中心的卡片名（聚焦卡）

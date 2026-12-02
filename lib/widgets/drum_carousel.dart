@@ -16,7 +16,7 @@ class DrumController {
     if (_state == s) _state = null;
   }
 
-  void animateTo(int index) => _state?._springTo(index.toDouble());
+  void animateTo(int index) => _state?._springToNearest(index);
 }
 
 /// 循环滚筒轮播（左轮弹膛式）：
@@ -90,9 +90,12 @@ class _DrumCarouselState extends State<DrumCarousel>
     _anim.addListener(_onAnimTick);
     _anim.addStatusListener((s) {
       if (s == AnimationStatus.completed) {
-        // 动画结束：对齐最近档位
+        // 动画结束：对齐最近档位并归一化回 [0, n)，
+        // 渲染层按模循环，归一化不改变视觉焦点
         setState(() {
+          final n = widget.count;
           _pos = _pos.roundToDouble();
+          if (n > 0) _pos = ((_pos.round() % n) + n) % n.toDouble();
           _notifyDrag();
           _emitFocusIfChanged();
         });
@@ -249,12 +252,22 @@ class _DrumCarouselState extends State<DrumCarousel>
 
   // ---------- 动画 ----------
 
+  /// 弹簧到指定档位。目标不做范围钳制——_pos 是连续值可越过 n，
+  /// 渲染层按模循环显示（否则滚过一圈后会被钳回起点，无法继续循环）
   void _springTo(double target, {double velocity = 0}) {
-    final n = widget.count;
-    if (n > 0) target = target.clamp(-1.0, (n - 1 + 1.0).toDouble());
     _anim.stop();
     final sim = SpringSimulation(_springDesc, _pos, target, velocity);
     _anim.animateWith(sim);
+  }
+
+  /// 弹簧到档位 [index]（0..n-1），从当前位置取循环意义上最近的方向
+  void _springToNearest(int index) {
+    final n = widget.count;
+    if (n <= 0) return;
+    double d = ((index - _pos) % n).toDouble();
+    if (d > n / 2) d -= n;
+    if (d < -n / 2) d += n;
+    _springTo(_pos + d);
   }
 
   // ---------- 渲染 ----------
@@ -335,7 +348,7 @@ class _DrumCarouselState extends State<DrumCarousel>
       child: SizedBox(width: _cardW, height: _cardH, child: card),
     );
 
-    // 聚焦卡随陀螺仪方向轻微倾斜（约 ±5°），配合整面光照增强立体感
+    // 聚焦卡随陀螺仪方向轻微倾斜（约 ±10°），配合光照增强立体感
     final l = widget.light;
     if (isFocused && l != null) {
       content = AnimatedBuilder(
@@ -343,8 +356,8 @@ class _DrumCarouselState extends State<DrumCarousel>
         builder: (context, _) {
           final lt = l.light;
           final m = baseMatrix()
-            ..rotateY(lt.dx.clamp(-1.0, 1.0) * 0.09)
-            ..rotateX(-lt.dy.clamp(-1.0, 1.0) * 0.09);
+            ..rotateY(lt.dx.clamp(-1.0, 1.0) * 0.17)
+            ..rotateX(-lt.dy.clamp(-1.0, 1.0) * 0.17);
           return Transform(
             transform: m,
             alignment: Alignment.center,

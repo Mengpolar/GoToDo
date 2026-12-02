@@ -25,14 +25,15 @@ class LightController extends ChangeNotifier {
 
   void start() {
     _sub?.cancel();
+    // 高频采样（16ms）+ 较轻的平滑：光照跟进要快，慢了看着像卡顿
     _sub = accelerometerEventStream(
-      samplingPeriod: const Duration(milliseconds: 50),
+      samplingPeriod: const Duration(milliseconds: 16),
     ).listen(
       (e) {
         const g = 9.81;
         final x = (e.x / g).clamp(-1.0, 1.0);
         final y = (e.y / g).clamp(-1.0, 1.0);
-        _light = Offset.lerp(_light, Offset(x, y), 0.22)!;
+        _light = Offset.lerp(_light, Offset(x, y), 0.45)!;
         if (!_sensorAlive) {
           _sensorAlive = true;
           _hasTouch = false;
