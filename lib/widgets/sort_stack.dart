@@ -76,13 +76,13 @@ class _SortStackOverlayState extends State<SortStackOverlay> {
             _cardH = math.min(_cardW * 0.64, h * 0.32);
             _pitch = _cardH * 0.80;
             _centerY = h * 0.42;
-            // 堆叠条高：优先 1/5 卡高；列表太多时自适应压缩
+            // 堆叠条高：优先 1/4 卡高（条带越大越好抓）；列表太多时自适应压缩
             final n = widget.lists.length;
             final maxStack = h * 0.72;
             _stripH = n <= 1
-                ? _cardH * 0.2
-                : math.min(_cardH * 0.2, (maxStack - _cardH) / (n - 1));
-            _stripH = math.max(_stripH, 18.0);
+                ? _cardH * 0.24
+                : math.min(_cardH * 0.24, (maxStack - _cardH) / (n - 1));
+            _stripH = math.max(_stripH, 24.0);
             _stackTop = _centerY -
                 (n * _stripH) / 2 -
                 (_cardH - _stripH) / 2; // 让整叠视觉居中
@@ -91,11 +91,14 @@ class _SortStackOverlayState extends State<SortStackOverlay> {
             for (int i = 0; i < n; i++) {
               cards.add(_buildCard(context, i, t));
             }
-            // z 序：t<0.5 按滚筒远近（远的先画），否则按序号（后面的覆盖前面）
+            // 绘制顺序：过渡期按滚筒远近；排序态按序号，被拖动的卡最后画（置顶）
             final order = List.generate(n, (i) => i);
             if (t < 0.5) {
               order.sort((a, b) =>
                   _wrapP(b).abs().compareTo(_wrapP(a).abs()));
+            } else if (_dragIdx != null) {
+              order.remove(_dragIdx);
+              order.add(_dragIdx!);
             }
 
             return GestureDetector(
@@ -107,12 +110,70 @@ class _SortStackOverlayState extends State<SortStackOverlay> {
                 clipBehavior: Clip.none,
                 children: [
                   for (final i in order) cards[i],
+                  // 命中层：每张卡一个条带式长按热区（最上层卡整面可按），
+                  // 与视觉分离，保证任何一张卡都能抓到
+                  for (int i = 0; i < n; i++) _hitZone(i, t),
+                  if (t > 0.85)
+                    Positioned(
+                      top: math.max(20.0, _stackTop - 36),
+                      left: 0,
+                      right: 0,
+                      child: Opacity(
+                        opacity: ((t - 0.85) / 0.15).clamp(0.0, 1.0),
+                        child: Text(
+                          '长按卡片上下拖动排序',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.4),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             );
           },
         );
       },
+    );
+  }
+
+  /// 卡片 i 在堆叠态的顶部 y（含拖动跟手与其他卡让位）
+  double _stackYOf(int i) {
+    double y = _stackTop + i * _stripH;
+    if (_dragIdx != null) {
+      final target = (_dragIdx! + (_dragDy / _stripH).round())
+          .clamp(0, widget.lists.length - 1);
+      if (i == _dragIdx) {
+        y += _dragDy;
+      } else if (_dragIdx! < i && i <= target) {
+        y -= _stripH;
+      } else if (target <= i && i < _dragIdx!) {
+        y += _stripH;
+      }
+    }
+    return y;
+  }
+
+  /// 命中区：非最上层卡只有可见条带 + 少量余量，最上层卡整面可按。
+  /// 若每张卡都挂整卡高度的 GestureDetector，叠放时上层卡会吞掉
+  /// 下层卡条带的命中，导致"只有最表面的卡能拖"。
+  Widget _hitZone(int i, double t) {
+    if (t <= 0.95) return const SizedBox.shrink();
+    final isTop = i == widget.lists.length - 1;
+    final h = isTop ? _cardH : _stripH + 10;
+    return Positioned(
+      left: (MediaQuery.of(context).size.width - _cardW) / 2,
+      top: _stackYOf(i),
+      width: _cardW,
+      height: h,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPressStart: (_) => _onReorderStart(i),
+        onLongPressMoveUpdate: _longPressActive ? _onReorderMove : null,
+        onLongPressEnd: _longPressActive ? _onReorderEnd : null,
+      ),
     );
   }
 
@@ -124,21 +185,7 @@ class _SortStackOverlayState extends State<SortStackOverlay> {
     final drumOpacity = (1 - math.max(0.0, p.abs() - 0.55) * 0.78).clamp(0.0, 1.0);
     final drumBlur = math.max(0.0, p.abs() - 0.45) * 9.0;
     // 堆叠位置（t=1）
-    double stackY = _stackTop + i * _stripH;
-    // 拖动调序：被拖条目跟手，中间条目让位
-    double shift = 0;
-    if (_dragIdx != null && t > 0.9) {
-      final target = (_dragIdx! + (_dragDy / _stripH).round())
-          .clamp(0, widget.lists.length - 1);
-      if (i == _dragIdx) {
-        stackY += _dragDy;
-      } else if (_dragIdx! < i && i <= target) {
-        shift = -_stripH;
-      } else if (target <= i && i < _dragIdx!) {
-        shift = _stripH;
-      }
-    }
-    stackY += shift;
+    final stackY = _stackYOf(i);
 
     final y = _lerp(drumY, stackY, t);
     final scale = _lerp(drumScale, 1.0, t);
@@ -162,13 +209,11 @@ class _SortStackOverlayState extends State<SortStackOverlay> {
       ..rotateX(rotX)
       ..scaleByDouble(scale, scale, scale, 1.0);
 
-    Widget node = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      // 长按进入拖动调序；长按期间不退出排序态
-      onLongPressStart: t > 0.95 ? (d) => _onReorderStart(i) : null,
-      onLongPressMoveUpdate:
-          t > 0.95 && _longPressActive ? _onReorderMove : null,
-      onLongPressEnd: t > 0.95 && _longPressActive ? _onReorderEnd : null,
+    return Positioned(
+      left: (MediaQuery.of(context).size.width - _cardW) / 2,
+      top: 0,
+      width: _cardW,
+      height: _cardH,
       child: Opacity(
         opacity: opacity,
         child: Transform(
@@ -181,14 +226,6 @@ class _SortStackOverlayState extends State<SortStackOverlay> {
           ),
         ),
       ),
-    );
-
-    return Positioned(
-      left: (MediaQuery.of(context).size.width - _cardW) / 2,
-      top: 0,
-      width: _cardW,
-      height: _cardH,
-      child: node,
     );
   }
 

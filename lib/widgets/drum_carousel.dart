@@ -288,6 +288,7 @@ class _DrumCarouselState extends State<DrumCarousel>
           onVerticalDragStart: _onPanStart,
           onVerticalDragUpdate: _onPanUpdate,
           onVerticalDragEnd: _onPanEnd,
+          onTapDown: (_) => _dyTotal = 0, // 每次按下清零，否则拖过之后点击会被误判为拖动余波
           onTapUp: _onTapUp,
           child: Stack(
             clipBehavior: Clip.none,

@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -353,8 +352,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
         valueListenable: _dragFrac,
         builder: (context, f, _) {
           final m = f.abs().clamp(0.0, 0.9);
-          final opacity = (1.0 - m * 1.05).clamp(0.0, 1.0) * 0.9;
-          final sigma = m * 4.0;
+          final opacity = (1.0 - m * 1.35).clamp(0.0, 1.0) * 0.9;
           Widget row = Row(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -386,12 +384,9 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
             offset: Offset(0, m * 34),
             child: Opacity(opacity: opacity, child: row),
           );
-          return sigma > 0.2
-              ? ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                  child: shifted,
-                )
-              : shifted;
+          // 不用 ImageFiltered 模糊：模糊半径随拖动变化会导致图层边界呼吸抖动，
+          // 用更陡的透明度渐隐表达"虚化"即可
+          return shifted;
         },
       ),
     );
