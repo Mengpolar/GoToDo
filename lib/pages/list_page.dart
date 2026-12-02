@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -253,8 +254,10 @@ class _ListPageState extends State<ListPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 路由动画必须参与监听：否则转场不触发重建，页面会直接跳到终态
+    final route = ModalRoute.of(context);
     return AnimatedBuilder(
-      animation: repo,
+      animation: Listenable.merge([repo, route?.animation]),
       builder: (context, _) {
         final l = repo.listById(widget.listId);
         if (l == null) {
@@ -282,7 +285,8 @@ class _ListPageState extends State<ListPage> {
     final screenH = MediaQuery.of(context).size.height;
     final safeTop = MediaQuery.of(context).padding.top;
     final cardW = (screenW - 56).clamp(0.0, 360.0);
-    final cardH = cardW * 0.64;
+    // 与首页滚筒同一尺寸规则，保证转场起点严丝合缝
+    final cardH = math.min(cardW * 0.64, screenH * 0.32);
     // 卡片起始位置 = 首页滚筒聚焦位（约 42% 屏高）
     final cardStartTop = screenH * 0.42 - cardH / 2 - safeTop;
     final panelTop = cardH + 8;
@@ -340,9 +344,18 @@ class _ListPageState extends State<ListPage> {
                             // 面板头部
                             Padding(
                               padding:
-                                  const EdgeInsets.fromLTRB(20, 14, 8, 6),
+                                  const EdgeInsets.fromLTRB(8, 14, 8, 6),
                               child: Row(
                                 children: [
+                                  IconButton(
+                                    onPressed: () =>
+                                        Navigator.of(context).maybePop(),
+                                    icon: const Icon(Icons.arrow_back_ios_new,
+                                        size: 18),
+                                    color:
+                                        Colors.white.withValues(alpha: 0.7),
+                                    tooltip: '返回',
+                                  ),
                                   Expanded(
                                     child: Text(
                                       '${l.items.isEmpty ? '' : '$done/${l.items.length} 已完成 · '}${l.items.length} 项',

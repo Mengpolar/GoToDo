@@ -47,8 +47,8 @@ class SortStackOverlay extends StatefulWidget {
 class _SortStackOverlayState extends State<SortStackOverlay> {
   int? _dragIdx;
   double _dragDy = 0;
-  Offset? _lastLongPos;
-  bool _longPressActive = false;
+  double? _lastGlobalY;
+  bool _dragActive = false;
 
   double _cardW = 320, _cardH = 200, _pitch = 160, _centerY = 300, _stripH = 40;
   double _stackTop = 0;
@@ -104,7 +104,7 @@ class _SortStackOverlayState extends State<SortStackOverlay> {
             return GestureDetector(
               behavior: HitTestBehavior.translucent,
               onTap: () {
-                if (!_longPressActive) widget.onBackgroundTap();
+                if (!_dragActive) widget.onBackgroundTap();
               },
               child: Stack(
                 clipBehavior: Clip.none,
@@ -121,7 +121,7 @@ class _SortStackOverlayState extends State<SortStackOverlay> {
                       child: Opacity(
                         opacity: ((t - 0.85) / 0.15).clamp(0.0, 1.0),
                         child: Text(
-                          '长按卡片上下拖动排序',
+                          '上下拖动卡片调整顺序',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: Colors.white.withValues(alpha: 0.4),
@@ -156,13 +156,13 @@ class _SortStackOverlayState extends State<SortStackOverlay> {
     return y;
   }
 
-  /// 命中区：非最上层卡只有可见条带 + 少量余量，最上层卡整面可按。
-  /// 若每张卡都挂整卡高度的 GestureDetector，叠放时上层卡会吞掉
-  /// 下层卡条带的命中，导致"只有最表面的卡能拖"。
+  /// 命中区：非最上层卡是可见条带（与视觉严丝合缝，不重叠，
+  /// 否则长按 A 会命中下面的 B），最上层卡整面可按。
+  /// 条带支持直接上下拖动排序，无需长按。
   Widget _hitZone(int i, double t) {
     if (t <= 0.95) return const SizedBox.shrink();
     final isTop = i == widget.lists.length - 1;
-    final h = isTop ? _cardH : _stripH + 10;
+    final h = isTop ? _cardH : _stripH;
     return Positioned(
       left: (MediaQuery.of(context).size.width - _cardW) / 2,
       top: _stackYOf(i),
@@ -170,9 +170,9 @@ class _SortStackOverlayState extends State<SortStackOverlay> {
       height: h,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onLongPressStart: (_) => _onReorderStart(i),
-        onLongPressMoveUpdate: _longPressActive ? _onReorderMove : null,
-        onLongPressEnd: _longPressActive ? _onReorderEnd : null,
+        onVerticalDragStart: (d) => _onReorderStart(i, d.globalPosition.dy),
+        onVerticalDragUpdate: _dragIdx == i ? _onReorderMove : null,
+        onVerticalDragEnd: _dragIdx == i ? _onReorderEnd : null,
       ),
     );
   }
@@ -229,30 +229,31 @@ class _SortStackOverlayState extends State<SortStackOverlay> {
     );
   }
 
-  void _onReorderStart(int i) {
+  void _onReorderStart(int i, double globalY) {
     HapticFeedback.mediumImpact();
-    _longPressActive = true;
+    _dragActive = true;
     _dragIdx = i;
     _dragDy = 0;
+    _lastGlobalY = globalY;
     setState(() {});
   }
 
-  void _onReorderMove(LongPressMoveUpdateDetails d) {
-    if (_dragIdx == null) return;
-    final last = _lastLongPos ?? d.localPosition;
-    setState(() => _dragDy += d.localPosition.dy - last.dy);
-    _lastLongPos = d.localPosition;
+  void _onReorderMove(DragUpdateDetails d) {
+    if (_dragIdx == null || _lastGlobalY == null) return;
+    // 用全局坐标累计位移：条带热区本身随卡片移动，localPosition 会形成反馈回环
+    setState(() => _dragDy += d.globalPosition.dy - _lastGlobalY!);
+    _lastGlobalY = d.globalPosition.dy;
   }
 
-  void _onReorderEnd(LongPressEndDetails d) {
+  void _onReorderEnd(DragEndDetails d) {
     final from = _dragIdx;
     final to = from == null
         ? null
         : (from + (_dragDy / _stripH).round()).clamp(0, widget.lists.length - 1);
-    _longPressActive = false;
+    _dragActive = false;
     _dragIdx = null;
     _dragDy = 0;
-    _lastLongPos = null;
+    _lastGlobalY = null;
     setState(() {});
     if (from != null && to != null && from != to) {
       HapticFeedback.selectionClick();
