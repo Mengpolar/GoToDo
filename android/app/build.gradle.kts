@@ -31,11 +31,26 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        // CI 通过环境变量注入正式签名（GitHub Secrets，密钥不入库）；
+        // 本地构建无环境变量时回退 debug 签名，保证 flutter run --release 可用
+        if (System.getenv("GOTODO_KEYSTORE") != null) {
+            create("gotodoRelease") {
+                storeFile = file(System.getenv("GOTODO_KEYSTORE")!!)
+                storePassword = System.getenv("GOTODO_STORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("GOTODO_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("GOTODO_KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (System.getenv("GOTODO_KEYSTORE") != null) {
+                signingConfigs.getByName("gotodoRelease")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

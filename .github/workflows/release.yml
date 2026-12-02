@@ -1,0 +1,62 @@
+# GoToDo 发版流程：push vX.Y.Z 标签 → 自动构建 arm64 release APK → 附到 GitHub Release。
+# 正式签名密钥存于 GitHub Secrets（GOTODO_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD），
+# 仓库内不保存任何密钥文件。手动触发（workflow_dispatch）仅构建，不发版。
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # AGP 9 的 release lint 需要 JDK 21（JDK 17 报 List.removeLast() 崩溃）
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Flutter 3.50.1
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.1
+          channel: stable
+          cache: true
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Restore dependencies
+        run: flutter pub get
+
+      - name: Decode signing keystore
+        run: echo "${{ secrets.GOTODO_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/gotodo-release.jks"
+
+      - name: Build release APK (arm64)
+        env:
+          GOTODO_KEYSTORE: ${{ runner.temp }}/gotodo-release.jks
+          GOTODO_STORE_PASSWORD: ${{ secrets.GOTODO_STORE_PASSWORD }}
+          GOTODO_KEY_ALIAS: ${{ secrets.GOTODO_KEY_ALIAS }}
+          GOTODO_KEY_PASSWORD: ${{ secrets.GOTODO_KEY_PASSWORD }}
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Rename APK
+        run: |
+          VER=$(sed -n 's/^version: \([0-9.]*\).*/\1/p' pubspec.yaml)
+          mv build/app/outputs/flutter-apk/app-release.apk "GoToDo-v${VER}-arm64.apk"
+
+      - name: Attach to GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        uses: softprops/action-gh-release@v2
+        with:
+          files: GoToDo-*-arm64.apk
+          generate_release_notes: true

@@ -15,9 +15,13 @@
 
 ## 构建
 
+本地构建（回退 debug 签名，用于日常验证）：
+
 ```bash
-flutter build apk --release
+flutter build apk --release --target-platform android-arm64
 ```
+
+**发版**：push `vX.Y.Z` 标签 → GitHub Actions 自动构建 arm64 release APK（正式签名）并发布到 Releases。签名密钥存于仓库 Secrets，不入库。
 
 环境要求：Flutter 3.50+（stable）、Android SDK 36、JDK 21（AGP 9 的 release lint 需要，JDK 17 会报 `NoSuchMethodError: List.removeLast()`）、minSdk 29（Android 10+）。
 
@@ -28,4 +32,4 @@ flutter build apk --release
 
 ## 版本
 
-当前版本 v0.0.3。版本号随每次提交递增，发版通过 GitHub Releases 发布 APK。
+当前版本 v0.0.4。版本号随每次提交递增。
