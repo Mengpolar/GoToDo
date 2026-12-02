@@ -32,4 +32,4 @@ flutter build apk --release --target-platform android-arm64
 
 ## 版本
 
-当前版本 v0.0.5。版本号随每次提交递增。
+当前版本 v0.0.6。版本号随每次提交递增。

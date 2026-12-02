@@ -151,31 +151,38 @@ class _LiquidGlassPainter extends CustomPainter {
     final lx = light.dx.clamp(-1.0, 1.0);
     final ly = light.dy.clamp(-1.0, 1.0);
 
-    // 主高光：随光照移动
+    // 主高光：随光照移动的大范围柔光
     final c1 = Offset(
-      size.width * (0.5 + lx * 0.32),
-      size.height * (0.5 + ly * 0.32) - size.height * 0.14,
+      size.width * (0.5 + lx * 0.30),
+      size.height * (0.5 + ly * 0.30) - size.height * 0.12,
     );
-    _radial(canvas, size, c1, size.width * 0.85, 0.17);
+    _radial(canvas, size, c1, size.width * 0.80, 0.14);
+    // 镜面热点：靠近光源的小而亮的高光点（玻璃反光核心）
+    final hot = Offset(
+      size.width * (0.5 + lx * 0.38),
+      size.height * (0.5 + ly * 0.38) - size.height * 0.16,
+    );
+    _radial(canvas, size, hot, size.width * 0.26, 0.11);
     // 对角弱高光，增强"液态"层次
     final c2 = Offset(
       size.width - c1.dx,
       size.height - c1.dy + size.height * 0.1,
     );
-    _radial(canvas, size, c2, size.width * 0.5, 0.06);
-    // 整面光照：受光面整片提亮、背光面整片压暗（覆盖全卡面，立体感）
-    final face = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment(lx * 0.7, ly * 0.7),
-        end: Alignment(-lx * 0.7, -ly * 0.7),
+    _radial(canvas, size, c2, size.width * 0.55, 0.06);
+    // 背光侧柔和暗角：从远光角向外扩散的阴影（径向软过渡，无分界线）
+    final shadeC = Offset(
+      size.width * (0.5 - lx * 0.55),
+      size.height * (0.5 - ly * 0.55),
+    );
+    final shade = Paint()
+      ..shader = RadialGradient(
         colors: [
-          Colors.white.withValues(alpha: 0.16),
-          Colors.white.withValues(alpha: 0.02),
-          Colors.black.withValues(alpha: 0.20),
+          Colors.black.withValues(alpha: 0.26),
+          Colors.black.withValues(alpha: 0.0),
         ],
-        stops: const [0.0, 0.55, 1.0],
-      ).createShader(Offset.zero & size);
-    canvas.drawRect(Offset.zero & size, face);
+      ).createShader(Rect.fromCircle(
+          center: shadeC, radius: size.width * 0.85));
+    canvas.drawRect(Offset.zero & size, shade);
     // 顶部固定反光
     final top = Paint()
       ..shader = LinearGradient(

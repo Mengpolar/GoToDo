@@ -65,15 +65,15 @@ class DrumCarousel extends StatefulWidget {
 
 class _DrumCarouselState extends State<DrumCarousel>
     with SingleTickerProviderStateMixin {
-  static const _coastVel = 2.2; // 进入惯性滑行的速度下限（档/s）
   static final SpringDescription _springDesc = SpringDescription(
     mass: 1,
     stiffness: 300,
     damping: 24,
   );
 
-  late final AnimationController _anim =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 400));
+  // 无界控制器：_pos 范围是 0..n-1，不能用默认 [0,1] 边界的普通构造器
+  // （默认 upperBound=1 会把位置钳死在第 2 张，永远滚不到后面的卡）
+  late final AnimationController _anim = AnimationController.unbounded(vsync: this);
 
   double _pos = 0; // 连续焦点位置（单位：档）
   double _pitch = 170, _cardW = 320, _cardH = 200, _centerY = 300;
@@ -82,7 +82,6 @@ class _DrumCarouselState extends State<DrumCarousel>
   double _lastPos = 0;
   int _lastFocus = 0;
   double _dyTotal = 0;
-  bool _coasting = false; // 当前为惯性滑行（触摸可打断）
 
   @override
   void initState() {
@@ -91,18 +90,12 @@ class _DrumCarouselState extends State<DrumCarousel>
     _anim.addListener(_onAnimTick);
     _anim.addStatusListener((s) {
       if (s == AnimationStatus.completed) {
-        if (_coasting) {
-          // 惯性衰减到吸附阈值：平滑弹簧到最近档位
-          _coasting = false;
-          _springTo(_pos.roundToDouble());
-        } else {
-          // 弹簧结束：对齐最近档位
-          setState(() {
-            _pos = _pos.roundToDouble();
-            _notifyDrag();
-            _emitFocusIfChanged();
-          });
-        }
+        // 动画结束：对齐最近档位
+        setState(() {
+          _pos = _pos.roundToDouble();
+          _notifyDrag();
+          _emitFocusIfChanged();
+        });
       }
     });
   }
@@ -164,8 +157,7 @@ class _DrumCarouselState extends State<DrumCarousel>
   // ---------- 手势 ----------
 
   void _onPanStart(DragStartDetails d) {
-    // 打断惯性滑行/弹簧，位置保持在当前点，随后跟随手指
-    _coasting = false;
+    // 打断弹簧/甩动动画，位置保持在当前点，随后跟随手指
     _anim.stop();
     _dyTotal = 0;
     _lastMoveTime = null;
@@ -207,18 +199,25 @@ class _DrumCarouselState extends State<DrumCarousel>
     // 甩动速度（档/s，上滑为正）：瞬时速度为主，EMA 兜底
     final flick = -d.velocity.pixelsPerSecond.dy / _pitch;
     final v = flick.abs() >= 0.8 ? flick : _velEstimate;
+    final dir = v.sign;
+    // 动量距离随速度增长；但小列表要封顶——否则惯性会绕过整圈，
+    // 把相邻的卡"吞"掉（3 张卡时甩向第 3 张却停回第 1/2 张的根因）
+    final cap = 0.45 + math.max(0, widget.count - 3) * 0.5;
+    final travel = math.min(v.abs() * 0.22, cap);
+    var target = (_pos + dir * travel).roundToDouble();
+    // 轻甩换档：低速但方向明确的释放至少前进到相邻卡
     final anchor = _pos.roundToDouble();
     final frac = _pos - anchor;
-    if (v.abs() >= _coastVel) {
-      // 快速甩动：惯性滑行数档后减速吸附（触摸可打断）
-      _coast(v);
-    } else if (v.abs() >= 1.0 && frac.sign == v.sign && frac.abs() >= 0.10) {
-      // 轻甩：同向小位移 + 足够速度 → 前进一档
-      _springTo(anchor + v.sign, velocity: v);
-    } else {
-      // 就近吸附：未达档位回弹到最近的卡片
-      _springTo(anchor, velocity: v);
+    if (v.abs() >= 1.0 && frac.sign == v.sign && frac.abs() >= 0.10) {
+      final next = anchor + v.sign;
+      if ((next - _pos).abs() > (target - _pos).abs()) target = next;
     }
+    // 弹簧初速：随距离限幅，避免远距离小目标被高速冲过头
+    final dist = (target - _pos).abs();
+    var vs = v.clamp(-12.0, 12.0);
+    final vMax = dist * 6 + 1.5;
+    if (vs.abs() > vMax) vs = vMax * v.sign;
+    _springTo(target, velocity: vs);
   }
 
   void _onTapUp(TapUpDetails d) {
@@ -249,13 +248,6 @@ class _DrumCarouselState extends State<DrumCarousel>
   }
 
   // ---------- 动画 ----------
-
-  /// 惯性滑行：速度指数衰减，低于吸附速度后弹簧就近对齐
-  void _coast(double v) {
-    _coasting = true;
-    _anim.stop();
-    _anim.animateWith(_CoastSimulation(_pos, v.clamp(-24.0, 24.0)));
-  }
 
   void _springTo(double target, {double velocity = 0}) {
     final n = widget.count;
@@ -376,26 +368,4 @@ class _Slot {
   const _Slot(this.idx, this.p);
   final int idx;
   final double p;
-}
-
-/// 惯性滑行模拟：v(t) = v0·e^(-kt)，x(t) = x0 + v0/k·(1-e^(-kt))；
-/// 速度低于吸附阈值即结束，由弹簧接管对齐。
-class _CoastSimulation extends Simulation {
-  _CoastSimulation(this.x0, this.v0);
-
-  final double x0;
-  final double v0;
-
-  /// 摩擦系数（越大停得越快）
-  final double k = 3.0;
-  static const _snapVel = 1.6;
-
-  @override
-  double x(double t) => x0 + v0 / k * (1 - math.exp(-k * t));
-
-  @override
-  double dx(double t) => v0 * math.exp(-k * t);
-
-  @override
-  bool isDone(double t) => dx(t).abs() < _snapVel;
 }
