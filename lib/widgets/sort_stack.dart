@@ -72,7 +72,8 @@ class _SortStackOverlayState extends State<SortStackOverlay> {
         return LayoutBuilder(
           builder: (context, c) {
             final w = c.maxWidth, h = c.maxHeight;
-            _cardW = math.min(w - 56, 360.0);
+            // 与首页滚筒同一尺寸规则
+            _cardW = math.min(w - 24, 380.0);
             _cardH = math.min(_cardW * 0.64, h * 0.32);
             _pitch = _cardH * 0.80;
             _centerY = h * 0.42;

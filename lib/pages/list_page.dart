@@ -284,7 +284,7 @@ class _ListPageState extends State<ListPage> {
     final screenW = MediaQuery.of(context).size.width;
     final screenH = MediaQuery.of(context).size.height;
     final safeTop = MediaQuery.of(context).padding.top;
-    final cardW = (screenW - 56).clamp(0.0, 360.0);
+    final cardW = (screenW - 24).clamp(0.0, 380.0);
     // 与首页滚筒同一尺寸规则，保证转场起点严丝合缝
     final cardH = math.min(cardW * 0.64, screenH * 0.32);
     // 卡片起始位置 = 首页滚筒聚焦位（约 42% 屏高）

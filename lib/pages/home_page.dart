@@ -29,6 +29,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   /// 当前筛选的分类，null = 全部
   String? _filterCategoryId;
 
+  /// 正在进入清单页的卡片：转场期间隐藏首页滚筒上的原卡，
+  /// 避免与路由里移动的卡片同时出现（"灵魂出窍"）
+  String? _hiddenListId;
+
   /// 滚筒当前焦点（全部列表中的序号）
   int _focusIdx = 0;
 
@@ -303,11 +307,17 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       onCardActivated: (i) {
         final l = all[i];
         if (_isHidden(l)) return; // 被筛掉的空位不可点
-        Navigator.of(context).push(ListEnterRoute(listId: l.id));
+        setState(() => _hiddenListId = l.id);
+        Navigator.of(context)
+            .push(ListEnterRoute(listId: l.id))
+            .whenComplete(() {
+          // 路由完全关闭（含反向动画结束后）恢复原卡
+          if (mounted) setState(() => _hiddenListId = null);
+        });
       },
       itemBuilder: (context, i, focused) {
         final l = all[i];
-        final hidden = _isHidden(l);
+        final hidden = _isHidden(l) || l.id == _hiddenListId;
         // 被筛掉的卡片逐渐淡出，恢复的逐渐淡入
         Widget card = GlassCard(
           list: l,
