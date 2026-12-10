@@ -317,19 +317,26 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       },
       itemBuilder: (context, i, focused) {
         final l = all[i];
-        final hidden = _isHidden(l) || l.id == _hiddenListId;
-        // 被筛掉的卡片逐渐淡出，恢复的逐渐淡入
+        final routeHidden = l.id == _hiddenListId;
+        final filtered = _isHidden(l);
+        final hidden = routeHidden || filtered;
         Widget card = GlassCard(
           list: l,
           light: _light,
           categoryName: repo.categoryNameOf(l.categoryId),
         );
-        return AnimatedOpacity(
-          opacity: hidden ? 0 : 1,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-          child: IgnorePointer(ignoring: hidden, child: card),
-        );
+        final child = IgnorePointer(ignoring: hidden, child: card);
+        // 转场隐藏/恢复必须瞬时：原卡带 ±10° 陀螺仪倾斜，轮廓会比转场里的
+        // 平面卡片大一圈，300ms 渐隐期间会从边缘探出来（重影）；
+        // 同位接替本就无缝，直接透明切换。筛选淡入淡出保持动画。
+        return routeHidden
+            ? Opacity(opacity: 0, child: child)
+            : AnimatedOpacity(
+                opacity: filtered ? 0 : 1,
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeOut,
+                child: child,
+              );
       },
     );
   }
@@ -386,8 +393,12 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                 onTap: _sortMode ? null : _cycleFilter,
                 dimmed: _sortMode,
               ),
-              const SizedBox(width: 14),
-              _addButton(dimmed: _sortMode),
+              const SizedBox(width: 12),
+              _circleButton(
+                icon: Icons.add,
+                onTap: _showAddSheet,
+                dimmed: _sortMode,
+              ),
             ],
           );
           Widget shifted = Transform.translate(
@@ -417,10 +428,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: active
-              ? Colors.white.withValues(alpha: 0.18)
-              : Colors.white.withValues(alpha: 0.06),
+              ? Colors.white.withValues(alpha: 0.16)
+              : Colors.white.withValues(alpha: 0.07),
           border: Border.all(
-            color: Colors.white.withValues(alpha: active ? 0.32 : 0.10),
+            color: Colors.white.withValues(alpha: active ? 0.30 : 0.12),
           ),
         ),
         child: Column(
@@ -441,27 +452,6 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
               ),
           ],
         ),
-      ),
-    );
-    if (dimmed) {
-      btn = IgnorePointer(child: Opacity(opacity: 0.35, child: btn));
-    }
-    return btn;
-  }
-
-  Widget _addButton({bool dimmed = false}) {
-    Widget btn = GestureDetector(
-      onTap: _showAddSheet,
-      child: Container(
-        width: 56,
-        height: 56,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: Colors.white.withValues(alpha: 0.08),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-        ),
-        child: Icon(Icons.add,
-            size: 26, color: Colors.white.withValues(alpha: 0.75)),
       ),
     );
     if (dimmed) {
