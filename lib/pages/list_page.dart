@@ -14,14 +14,19 @@ import 'crop_page.dart';
 /// 首页其余卡片随背景渐暗逐渐淡出，聚焦卡片向顶部移动，
 /// 待办清单面板从底部向上推入（需求 2 的转场动效）。
 class ListEnterRoute extends PageRouteBuilder {
-  ListEnterRoute({required String listId})
+  ListEnterRoute({required String listId, this.onExited})
       : super(
           opaque: false,
           transitionDuration: const Duration(milliseconds: 550),
           reverseTransitionDuration: const Duration(milliseconds: 420),
           pageBuilder: (context, animation, secondary) =>
-              ListPage(listId: listId),
+              ListPage(listId: listId, onExited: onExited),
         );
+
+  /// 反向转场结束（卡片已回到滚筒位）时回调。
+  /// 注意不能用 push 的 Future：它在 pop 发起瞬间就完成，
+  /// 那时反向动画还没播，恢复原卡会与飞行卡同屏出现。
+  final VoidCallback? onExited;
 }
 
 /// 可变引用盒：闭包内修改局部变量会导致类型提升失效，用它绕过
@@ -32,9 +37,12 @@ class _Ref<T> {
 
 /// 清单页：卡片停留在顶部 + 待办清单面板 + 卡片编辑
 class ListPage extends StatefulWidget {
-  const ListPage({super.key, required this.listId});
+  const ListPage({super.key, required this.listId, this.onExited});
 
   final String listId;
+
+  /// 反向转场结束回调（见 ListEnterRoute.onExited）
+  final VoidCallback? onExited;
 
   @override
   State<ListPage> createState() => _ListPageState();
@@ -43,9 +51,34 @@ class ListPage extends StatefulWidget {
 class _ListPageState extends State<ListPage> {
   final TextEditingController _input = TextEditingController();
   late final LightController _light = LightController();
+  Animation<double>? _subscribedAnim;
+  AnimationStatus? _lastAnimStatus;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final a = ModalRoute.of(context)?.animation;
+    if (!identical(a, _subscribedAnim)) {
+      _subscribedAnim?.removeStatusListener(_onRouteAnimStatus);
+      _subscribedAnim = a;
+      a?.addStatusListener(_onRouteAnimStatus);
+    }
+  }
+
+  void _onRouteAnimStatus(AnimationStatus s) {
+    final was = _lastAnimStatus;
+    _lastAnimStatus = s;
+    // 仅在"反向动画播放完毕"时通知：飞行卡已回到滚筒位，首页原卡可恢复
+    if (s == AnimationStatus.dismissed &&
+        was == AnimationStatus.reverse &&
+        mounted) {
+      widget.onExited?.call();
+    }
+  }
 
   @override
   void dispose() {
+    _subscribedAnim?.removeStatusListener(_onRouteAnimStatus);
     _input.dispose();
     _light.dispose();
     super.dispose();

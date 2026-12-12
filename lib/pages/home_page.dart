@@ -308,12 +308,14 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
         final l = all[i];
         if (_isHidden(l)) return; // 被筛掉的空位不可点
         setState(() => _hiddenListId = l.id);
-        Navigator.of(context)
-            .push(ListEnterRoute(listId: l.id))
-            .whenComplete(() {
-          // 路由完全关闭（含反向动画结束后）恢复原卡
-          if (mounted) setState(() => _hiddenListId = null);
-        });
+        // 不能用 push future 恢复原卡：它在 pop 发起瞬间就完成（反向动画
+        // 还没播），会与飞行卡同屏。改由路由反向动画结束回调恢复
+        Navigator.of(context).push(ListEnterRoute(
+          listId: l.id,
+          onExited: () {
+            if (mounted) setState(() => _hiddenListId = null);
+          },
+        ));
       },
       itemBuilder: (context, i, focused) {
         final l = all[i];
