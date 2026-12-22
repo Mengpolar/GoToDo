@@ -157,16 +157,17 @@ class _SortStackOverlayState extends State<SortStackOverlay> {
     return y;
   }
 
-  /// 命中区：非最上层卡是可见条带（与视觉严丝合缝，不重叠，
-  /// 否则长按 A 会命中下面的 B），最上层卡整面可按。
-  /// 条带支持直接上下拖动排序，无需长按。
+  /// 命中区：非最上层卡是可见条带（与视觉严丝合缝，不重叠），
+  /// 最上层卡整面可按。条带支持直接上下拖动排序。
+  /// 注意：stackY 是卡片中心，视觉顶边 = stackY - cardH/2，热区必须对齐，
+  /// 否则整体下移半张卡、条带全部落空（只能抓到顶层卡的下半区域）。
   Widget _hitZone(int i, double t) {
     if (t <= 0.95) return const SizedBox.shrink();
     final isTop = i == widget.lists.length - 1;
     final h = isTop ? _cardH : _stripH;
     return Positioned(
       left: (MediaQuery.of(context).size.width - _cardW) / 2,
-      top: _stackYOf(i),
+      top: _stackYOf(i) - _cardH / 2,
       width: _cardW,
       height: h,
       child: GestureDetector(
@@ -196,6 +197,18 @@ class _SortStackOverlayState extends State<SortStackOverlay> {
 
     Widget card = widget.itemBuilder(
         context, i, t < 0.5 ? p.abs() < 0.35 : _dragIdx == i);
+
+    // 拖动预览：被拖的卡半透明 + 虚化成"幽灵态"浮在最上层，
+    // 可以透过它看到下方卡片让位滑动，插入位置一目了然
+    if (_dragActive && _dragIdx == i) {
+      card = Opacity(
+        opacity: 0.45,
+        child: ImageFiltered(
+          imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+          child: card,
+        ),
+      );
+    }
 
     if (blur > 0.15) {
       card = ImageFiltered(
